@@ -1,6 +1,6 @@
 # Japanese speech from a phone or browser -> live English captions. Everything runs in this process.
 # No audio or text is written anywhere. Models load on the first phone and leave memory 60 s after the last one.
-import asyncio,json,os,sys,time
+import asyncio,gc,json,os,sys,time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
@@ -13,7 +13,15 @@ def warm():
     global kan,mt
     if mt: return
     from models import Recognizer,Translator
-    kan=Recognizer();kan(np.zeros(R,'float32'));m=Translator();m('こんにちは');mt=m
+    kan=Recognizer();kan(np.zeros(R,'float32'));m=Translator()
+    # Short and long lines, with and without earlier ones: some graphics drivers prepare each size on first use.
+    long='来週の打ち合わせは火曜日の午後に変わったので、その前に一度みんなで集まって資料を確認しておきたいと思っています。'
+    for q in (('はい',),('こんにちは',long),(long,long,long,long)): m(q[0],120,q[1:])
+    mt=m
+def cool():
+    global kan,mt
+    if clients or mt is None: return
+    mt.close();kan=mt=None;gc.collect()
 def work(x,ctx=()):
     a=time.time();ja=kan(x)
     if not ja: return '','',0
@@ -59,16 +67,20 @@ async def tidy(app):
             await asyncio.sleep(5)
             if clients or mt is None: empty=None;continue
             empty=empty or time.time()
-            if time.time()-empty>IDLE: os.execv(sys.executable,[sys.executable,'-B',str(H/'server.py')])
+            if time.time()-empty<=IDLE: continue
+            from models import MLX
+            if MLX: os.execv(sys.executable,[sys.executable,'-B',str(H/'server.py')])   # MLX gives its memory back only this way
+            await asyncio.get_running_loop().run_in_executor(run,cool)
     t=asyncio.create_task(loop());yield;t.cancel()
 async def state(q): return web.json_response({'loaded':mt is not None,'phones':len(clients)})
 def page(n,t):
-    async def f(q): return web.Response(text=(H/n).read_text(),content_type=t,headers={'Cache-Control':'no-store'})
+    async def f(q): return web.Response(text=(H/n).read_text('utf-8'),content_type=t,headers={'Cache-Control':'no-store'})
     return f
 app=web.Application();app.cleanup_ctx.append(tidy)
 app.add_routes([web.get('/',page('index.html','text/html')),web.get('/mic.js',page('mic.js','text/javascript')),web.get('/ws',ws),web.get('/state',state)])
 if __name__=='__main__':
-    from models import folder
+    from models import MLX,folder,server_program
+    if not MLX: server_program()
     folder()   # first run: download the models before saying we are ready
-    print(f'Open http://localhost:{PORT} on this Mac. For a phone, see README.md.',flush=True)
+    print(f'Open http://localhost:{PORT} on this computer. For a phone, see README.md.',flush=True)
     web.run_app(app,host='127.0.0.1',port=PORT,access_log=None,print=None)
