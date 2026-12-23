@@ -1,0 +1,39 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name=theme-color content="#10151c"><title>Live captions</title>
+<style>
+:root{--fs:30px;color-scheme:dark}*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#10151c;color:#f3f0e8;font-family:system-ui,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#log{flex:1;overflow-y:auto;padding:24px 20px 12px;display:flex;flex-direction:column;gap:.75em;font-size:var(--fs);overscroll-behavior:contain}
+#log::before{content:"";margin-top:auto}
+.l{line-height:1.28;color:#9fa7b1;font-weight:500;text-wrap:pretty}.l:last-child,.l.live{color:#fff}.l.live p{opacity:.82}
+.l small{display:block;font-size:max(13px,.46em);line-height:1.5;color:#77818d;font-weight:400;margin-top:.25em}
+body.en small{display:none}
+#start{margin:auto 0;padding:0 28px;text-align:center}#start h1{font-size:30px;line-height:1.25;margin-bottom:14px;text-wrap:balance}#start p{color:#a9b1bb;font-size:17px;line-height:1.5}
+nav{display:flex;align-items:center;justify-content:center;gap:22px;padding:12px 16px 18px}
+button{border:0;background:#1d2530;color:#e8e4da;width:52px;height:52px;border-radius:50%;font:600 17px system-ui;touch-action:manipulation}
+button:focus-visible{outline:3px solid #7cc4ff;outline-offset:3px}button svg{width:26px;height:26px;display:block;margin:auto}
+#go{width:76px;height:76px;background:#7cc4ff;color:#10151c;position:relative}#go svg{width:34px;height:34px}#go.on{background:#e8604c;color:#fff}
+#go::after{content:"";position:absolute;inset:-7px;border-radius:50%;border:3px solid #7cc4ff;opacity:var(--lv,0);pointer-events:none}
+#msg{text-align:center;color:#ffb4a6;font-size:16px;padding:0 20px;min-height:0}
+#down{position:fixed;right:18px;bottom:118px;display:none;background:#7cc4ff;color:#10151c}
+</style>
+<main id=log aria-live=polite><section id=start><h1>Read Japanese conversations in English</h1><p>Tap the microphone and put the phone near the people talking. The sound goes only to the computer running this page, and nothing is saved.</p></section></main>
+<div id=msg role=status></div><button id=down aria-label="Newest"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.5><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
+<nav><button id=small aria-label="Smaller text" title="Smaller text">A−</button><button id=big aria-label="Larger text" title="Larger text">A+</button>
+<button id=go aria-label="Start captions" title="Start captions"></button>
+<button id=ja aria-label="Show Japanese" title="Show Japanese" aria-pressed=true>あ</button><button id=clear aria-label="Clear" title="Clear"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></nav>
+<script>
+const $=i=>document.getElementById(i),log=$('log'),MIC='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2><rect x=9 y=3 width=6 height=11 rx=3 fill=currentColor /><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',STOP='<svg viewBox="0 0 24 24" fill=currentColor><rect x=6 y=6 width=12 height=12 rx=2 /></svg>';
+let on=false,ws,ctx,stream,lock,rows=new Map,run=0,stick=true,fs=+localStorage.fs||30,retry;
+const size=d=>{fs=Math.max(20,Math.min(56,fs+d));localStorage.fs=fs;document.documentElement.style.setProperty('--fs',fs+'px');end()};
+const end=()=>{if(stick)log.scrollTop=log.scrollHeight;$('down').style.display=stick?'none':'block'};
+log.onscroll=()=>{stick=log.scrollHeight-log.scrollTop-log.clientHeight<60;$('down').style.display=stick?'none':'block'};$('down').onclick=()=>{stick=true;end()};
+const msg=t=>$('msg').textContent=t,face=()=>{$('go').innerHTML=on?STOP:MIC;$('go').className=on?'on':'';$('go').ariaLabel=$('go').title=on?'Stop captions':'Start captions'};
+const show=d=>{const k=run+':'+d.i;let e=rows.get(k);if(!d.en){if(d.final&&e){e.remove();rows.delete(k)}return}$('start')?.remove();if(!e){e=document.createElement('div');e.append(document.createElement('p'),document.createElement('small'));e.lastChild.lang='ja';rows.set(k,e);log.append(e)}e.className='l'+(d.final?'':' live');e.firstChild.textContent=d.en;e.lastChild.textContent=d.ja;while(log.children.length>200)log.firstChild.remove();end()};
+const link=()=>{run++;const r=run;ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');ws.binaryType='arraybuffer';ws.ready=false;msg('Getting ready…');ws.onmessage=e=>{if(r!==run)return;const d=JSON.parse(e.data);if(d.ready){ws.ready=true;msg('')}else show(d)};ws.onclose=()=>{if(on&&r===run){msg('Reconnecting…');retry=setTimeout(link,1500)}}};
+const awake=async()=>{try{lock=await navigator.wakeLock?.request('screen')}catch{}};
+const stop=()=>{on=false;clearTimeout(retry);run++;ws?.close();stream?.getTracks().forEach(t=>t.stop());ctx?.close();lock?.release();lock=ctx=stream=null;$('go').style.setProperty('--lv',0);face();msg('')};
+const start=async()=>{on=true;face();msg('');try{ctx=new AudioContext();stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}});if(!on)return stop();await ctx.audioWorklet.addModule('mic.js');await ctx.resume();const n=new AudioWorkletNode(ctx,'mic');ctx.src=ctx.createMediaStreamSource(stream);ctx.src.connect(n).connect(ctx.destination);n.port.onmessage=({data})=>{if(ws?.readyState===1&&ws.ready)ws.send(data);let s=0;const a=new Int16Array(data);for(const v of a)s+=v*v;$('go').style.setProperty('--lv',Math.min(1,Math.sqrt(s/a.length)/2500))};link();awake()}catch(e){stop();msg(e.name==='NotAllowedError'?'Allow the microphone for this page, then tap again.':'The microphone could not start. Tap to try again.')}};
+$('go').onclick=()=>on?stop():start();$('small').onclick=()=>size(-4);$('big').onclick=()=>size(4);$('ja').onclick=()=>{const h=document.body.classList.toggle('en');$('ja').setAttribute('aria-pressed',!h);$('ja').style.opacity=h?.45:1;end()};$('clear').onclick=()=>{log.replaceChildren();rows.clear();stick=true;end()};
+document.addEventListener('visibilitychange',()=>{if(on&&!document.hidden){awake();ctx?.resume()}});size(0);face();
+</script></html>
